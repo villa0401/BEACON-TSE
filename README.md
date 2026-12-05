@@ -54,3 +54,7 @@ python reproduce_tables.py
 `data/task_results.jsonl` contains K=10 main results for all four backbones, the Table VI ablations for GPT-5.2 and Claude Sonnet 4.6, and the GPT-5.2 K=50 comparison. Each row identifies the task and experiment and gives the selected and benchmark-correct candidate IDs. Where used in the analysis, rows also include observed clusters, representative IDs, unclustered IDs, and a failure category or cluster status. Candidate IDs are 1-based. A `null` selection counts as incorrect. A task is discriminative if its pool contains both correct and incorrect candidates.
 
 `data/accuracy.csv` summarizes Pass@1 as a percentage, with correct and total task counts. The offline script checks this summary against the per-task records and prints the reconstructed tables as JSON.
+
+## Frozen candidate pools
+
+The [candidate archives](data/candidates/) contain the original ordered candidate programs for all four K=10 backbone experiments and the GPT-5.2 K=50 experiment (48,620 candidates in total). Each ZIP is organized as `<dataset>/<difficulty>/candidates.json`. Match records to `data/task_results.jsonl` by model, dataset, difficulty, K, and question_id. Candidate IDs are 1-based positions in each record’s `code_list`; preserve their order. The archives retain the original JSON format and can be extracted with a standard ZIP utility. They allow inspection of the fixed candidate pools without regenerating programs through an API.
