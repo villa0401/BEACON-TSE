@@ -14,7 +14,6 @@ At most 100 tests per task are used for the passing matrix.
 
 import argparse
 import asyncio
-import hashlib
 import json
 import os
 import sys
@@ -25,7 +24,7 @@ from lcb_callbased import TEST_FORMAT, call_spec, valid_call_cases
 
 sys.path.append(str(Path(__file__).resolve().parents[1]))
 from testcase_dedup import deduplicate_by_input
-from experiment_config import candidate_identity, ensure_manifest, file_digest, validate_baseline_test_source
+from experiment_config import candidate_identity, save_run_config, validate_baseline_test_source
 
 MAX_TESTS = 100
 MAX_GENERATION_TASKS = 10
@@ -42,11 +41,6 @@ def _save(path, value):
     with open(temporary, "w", encoding="utf-8") as stream:
         json.dump(value, stream, ensure_ascii=False, indent=2)
     os.replace(temporary, path)
-
-
-def _digest(value):
-    encoded = json.dumps(value, ensure_ascii=False, sort_keys=True).encode("utf-8")
-    return hashlib.sha256(encoded).hexdigest()
 
 
 def _executor(dataset):
@@ -237,13 +231,11 @@ def main():
     if args.dry_run:
         return
 
-    manifest = {**identity, "test_model": pool_model,
+    settings = {**identity, "test_model": pool_model,
                 "test_source": str(args.testcases.resolve()) if args.testcases else None,
-                "test_source_digest": file_digest(args.testcases) if args.testcases else None,
                 "rounds": args.rounds, "tests_per_round": args.tests_per_round,
                 "temperature": args.temperature, "max_tests": MAX_TESTS}
-    ensure_manifest(args.output_dir / "run_manifest.json", manifest,
-                    [tests_path, args.output_dir / "passing_matrices.json"])
+    save_run_config(args.output_dir / "run_config.json", settings)
 
     if args.generate_tests:
         for item in cache.values():
@@ -288,17 +280,15 @@ def main():
 
     matrix_path = args.output_dir / "passing_matrices.json"
     matrices = {item["question_id"]: item for item in _read(matrix_path)} if matrix_path.exists() else {}
-    def source_digest(qid):
-        digest_input = {"codes": candidates[qid], "tests": tests[qid]}
-        if call_specs.get(qid):
-            digest_input["test_format"] = TEST_FORMAT
-        return _digest(digest_input)
+    def valid_matrix(qid):
+        matrix = matrices.get(qid, {}).get("passing_matrix", [])
+        return (len(matrix) == len(candidates[qid])
+                and all(len(row) == len(tests[qid]) for row in matrix))
 
     if args.phase == "selections":
-        stale = [qid for qid in matched if qid in matrices and
-                 matrices[qid].get("source_digest") != source_digest(qid)]
+        stale = [qid for qid in matched if qid in matrices and not valid_matrix(qid)]
         if stale:
-            parser.error(f"{len(stale)} passing matrices are stale; run --phase matrices first")
+            parser.error(f"{len(stale)} passing matrices have wrong dimensions; run --phase matrices first")
     else:
         runner = _executor(args.dataset)
         execute, compare = runner[:2]
@@ -312,8 +302,7 @@ def main():
                 print(f"{qid}: no CodeT tests; " +
                       ("first-candidate fallback" if qid in fallback_ids else "skipped"))
                 continue
-            digest = source_digest(qid)
-            if qid in matrices and matrices[qid].get("source_digest") == digest:
+            if qid in matrices and valid_matrix(qid):
                 continue
             task = problems.get(qid, {})
             if call_specs.get(qid):
@@ -334,7 +323,6 @@ def main():
                 ])
             matrices[qid] = {
                 "question_id": qid,
-                "source_digest": digest,
                 "passing_matrix": matrix,
             }
             _save(matrix_path, list(matrices.values()))

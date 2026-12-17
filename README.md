@@ -22,6 +22,8 @@ python run.py --dataset lcb --difficulty hard --model gpt-5.2 --output-dir runs/
 
 `--baselines` adds Zero-shot, CodeT, SRank, B4, S* (selection stage), and ExPairT-LLM. All methods in a run use the same `pool/candidates.json`. Results are saved under the output directory, with BEACON selections in `beacon/selected_codes.json` and baseline selections under `baselines/`, `b4/`, `sstar/`, and `expairt/`.
 
+Use a separate output directory when changing the model, candidate pool, test inputs, or experiment settings. Checkpoints support resuming the same run; they are not designed to detect edited input files. The archived results and candidate pools are unchanged.
+
 The ExPairT-LLM implementation adapts the original method to this project's fixed candidate pools and program interfaces. [Original ExPairT-LLM repository](https://github.com/TomYuviler/ExPairT-LLM)
 
 | `--dataset` | Benchmark split | `--difficulty` and task counts |

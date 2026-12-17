@@ -57,7 +57,7 @@ def main():
     dataset_flag = ("--dataset", args.dataset)
     run(f"beacon/code_generate{suffix}.py")
     run(f"beacon/test_cluster{suffix}.py")
-    run("beacon/convert_legacy_evidence.py", *dataset_flag, "--source-dir", pool,
+    run("beacon/prepare_evidence.py", *dataset_flag, "--source-dir", pool,
         "--output-file", evidence)
     run("beacon/run_judge.py", "--evidence", evidence, "--output-dir", output / "beacon",
         "--cache-dir", output / "judge_cache")

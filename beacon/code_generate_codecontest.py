@@ -22,7 +22,7 @@ from datasets import load_dataset
 
 import config
 from utils import safe_replace, llm_call, TokenCounter, RunLogger
-from experiment_config import candidate_identity, ensure_manifest
+from experiment_config import candidate_identity
 from code_generate import (
     split_code_and_description_clean,
     remove_comments_and_docstrings,
@@ -273,6 +273,7 @@ async def main():
             serializable_snapshot[k] = v
         except (TypeError, ValueError):
             serializable_snapshot[k] = str(v)
+    serializable_snapshot["DATASET"] = "codecontest"
     snapshot_path = os.path.join(output_dir, "config_snapshot.json")
     if os.path.exists(snapshot_path):
         with open(snapshot_path, "r", encoding="utf-8") as f:
@@ -292,11 +293,6 @@ async def main():
         with open(snapshot_path, "w", encoding="utf-8") as f:
             json.dump(serializable_snapshot, f, ensure_ascii=False, indent=2)
     print(f"Config snapshot saved to {snapshot_path}")
-    ensure_manifest(os.path.join(output_dir, "candidate_manifest.json"), {
-        "dataset": "codecontest", "difficulty": config.CODECONTEST_DIFFICULTY or "all",
-        "models": list(config.GENERATION_MODELS), "split": config.CODECONTEST_SPLIT,
-    })
-
     # Load dataset (ordered by task name).
     ordered_problems = load_codecontest_problems()
 

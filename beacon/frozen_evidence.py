@@ -1,4 +1,4 @@
-"""The input contract for Stage 3; no legacy imports, execution or API clients."""
+"""Stage-3 evidence format and deterministic output-option ordering."""
 import random
 
 from experiment_config import digest

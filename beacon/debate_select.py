@@ -12,7 +12,7 @@ import unicodedata
 import datetime
 import config
 from utils import safe_replace, llm_call, TokenCounter, RunLogger
-from experiment_config import digest, ensure_manifest, read_json
+from experiment_config import save_run_config
 
 nest_asyncio.apply()
 if sys.platform.startswith("win"):
@@ -716,14 +716,11 @@ async def main():
     load_path_list = [os.path.join(output_dir, "clusters.json")]
     final_output_path = os.path.join(output_dir, "selected_codes.json")
     debug_output_path = os.path.join(output_dir, "generated_codes.json")
-    stage2_path = os.path.join(output_dir, "stage2_manifest.json")
-    ensure_manifest(os.path.join(output_dir, "stage3_manifest.json"), {
-        "clusters_digest": digest(read_json(load_path_list[0])),
-        "stage2_source": read_json(stage2_path) if os.path.exists(stage2_path) else None,
+    save_run_config(os.path.join(output_dir, "run_config.json"), {
         "judge_models": list(config.DEBATE_MODELS),
         "judge_settings": {key: getattr(config, key) for key in dir(config)
                            if key.startswith("DEBATE_")},
-    }, [final_output_path, debug_output_path, save_log_path])
+    })
 
     logger = RunLogger(output_dir)
 
@@ -807,13 +804,6 @@ async def main():
         safe_input_output_str = input_output_str or ""
 
         debate_mode = getattr(config, "DEBATE_EVIDENCE_MODE", "mds_only")
-        # Backward-compat for legacy config values.
-        legacy_mode_map = {
-            "tests_only": "mds_only",
-            "both": "code_plus_mds",
-        }
-        debate_mode = legacy_mode_map.get(debate_mode, debate_mode)
-
         use_all_tests = debate_mode in ["all_tests_only", "code_plus_all_tests"]
         if use_all_tests:
             safe_input_output_str = all_input_output_str or input_output_str or ""

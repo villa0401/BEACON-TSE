@@ -24,7 +24,7 @@ from utils import llm_call, RunLogger, TokenCounter, safe_replace
 
 sys.path.append(str(Path(__file__).resolve().parents[1]))
 from testcase_dedup import deduplicate_by_input
-from experiment_config import baseline_manifest, candidate_run_log, digest, read_json, validate_baseline_checkpoint
+from experiment_config import baseline_test_source, candidate_run_log, read_json
 
 nest_asyncio.apply()
 if sys.platform.startswith("win"):
@@ -577,8 +577,8 @@ async def main():
     codet_path = os.path.join(state_dir, "codet", baseline_filename)
     srank_path = os.path.join(state_dir, "srank", baseline_filename)
     testcases_path = os.path.join(state_dir, "testcases", baseline_filename)
-    provenance = baseline_manifest(candidates_file, "lcb", difficulty, bl_config,
-                                   testcases_path, [zeroshot_path, codet_path, srank_path])
+    test_source = baseline_test_source(candidates_file, "lcb", difficulty, bl_config,
+                                   testcases_path)
 
     for p in [zeroshot_path, codet_path, srank_path, testcases_path]:
         os.makedirs(os.path.dirname(p), exist_ok=True)
@@ -615,18 +615,22 @@ async def main():
 
     # 测试用例保存（用于后续分析）
     testcases_results = {}
-    frozen_records = ({str(item["question_id"]): item for item in read_json(provenance["test_source"])}
-                      if provenance["test_policy"] == "frozen" else {})
-    rebound_tests = False
     if os.path.exists(testcases_path):
         with open(testcases_path, "r", encoding="utf-8") as f:
             for item in json.load(f):
-                expected_provenance = validate_baseline_checkpoint(item, provenance, frozen_records)
-                rebound_tests |= item.get("provenance") != expected_provenance
-                item["provenance"] = expected_provenance
+                item.pop("provenance", None)
                 testcases_results[str(item["question_id"])] = item
-    if rebound_tests:
-        _save_json(testcases_path, list(testcases_results.values()))
+    if test_source["test_policy"] == "frozen":
+        frozen_records = read_json(test_source["test_source"])
+        for item in frozen_records:
+            item.pop("provenance", None)
+            qid = str(item["question_id"])
+            previous = testcases_results.get(qid)
+            if previous and any(previous.get(key) != item.get(key)
+                                for key in ("codet_testcases", "srank_inputs")):
+                raise ValueError(f"Frozen test inputs differ for {qid}")
+            testcases_results.setdefault(qid, item)
+
 
     def checkpoint_tests(task_id, codet_cases, srank_cases, call_based, state):
         testcases_results[task_id] = {
@@ -635,8 +639,6 @@ async def main():
             "codet_count": len(codet_cases),
             "srank_inputs": srank_cases,
             "srank_count": len(srank_cases),
-            "provenance": {"experiment_digest": digest(provenance),
-                           "tests_digest": digest([codet_cases, srank_cases])},
             "codet_generated": state.get("codet_generated", bool(codet_cases)),
             "srank_generated": state.get("srank_generated", bool(srank_cases)),
             **({"codet_sampling": state["codet_sampling"]} if state.get("codet_sampling") else {}),
@@ -721,7 +723,7 @@ async def main():
             }
 
         previous_cases = testcases_results.get(task_id, {})
-        if provenance["test_policy"] == "frozen":
+        if test_source["test_policy"] == "frozen":
             if not previous_cases:
                 raise ValueError(f"Frozen baseline tests missing for {task_id}")
             previous_cases.update(codet_generated=True, srank_generated=True)

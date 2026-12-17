@@ -140,7 +140,7 @@ class JudgeConfigurationError(ValueError):
 
 
 def resolve_api_base_url(data, overrides=None):
-    """CLI override > runtime environment > frozen Judge defaults > original snapshot > SDK default."""
+    """CLI override > runtime environment > Judge defaults > SDK default."""
     override = (overrides or {}).get("api_base_url")
     if override:
         return override
@@ -151,8 +151,7 @@ def resolve_api_base_url(data, overrides=None):
     frozen = defaults.get("api_base_url")
     if frozen:
         return frozen
-    original = (data.get("source_manifest") or {}).get("configuration") or {}
-    return original.get("API_BASE_URL") or "https://api.openai.com/v1"
+    return "https://api.openai.com/v1"
 
 
 def is_account_quota_exhausted(exc):
@@ -424,7 +423,7 @@ async def run_judge(data, output, cache_dir, mode="itj", task_ids=None, override
     if (not settings["model"] or settings["max_tokens"] <= 0 or settings["timeout"] <= 0
             or concurrency < 1 or retries < 1 or invalid_prompt_max_attempts < 1):
         raise ValueError("Invalid Judge model or request limits")
-    binding = {"schema": "beacon-itj-run-v1", "evidence_digest": digest(data), "judge_mode": mode,
+    binding = {"schema": "beacon-itj-run-v1", "judge_mode": mode,
                "request_settings": settings, "itj_prompt_version": ITJ_VERSION, "code_prompt_version": CODE_VERSION}
     config_path, logs_path = output / "run_config.json", output / "judge_logs.json"
     if config_path.exists():
@@ -434,12 +433,6 @@ async def run_judge(data, output, cache_dir, mode="itj", task_ids=None, override
         if any((output / name).exists() for name in ("selected_codes.json", "selected_codes_itj.json", "judge_logs.json")):
             raise ValueError("Existing results lack a Judge run configuration")
         save_json(config_path, binding)
-    frozen_copy = output / "frozen_evidence.json"
-    if frozen_copy.exists():
-        if read_json(frozen_copy) != data:
-            raise ValueError("Saved frozen evidence differs from this run")
-    else:
-        save_json(frozen_copy, data)
     saved = read_json(logs_path) if logs_path.exists() else []
     details = {r["question_id"]: r for r in saved}
     if len(details) != len(saved):

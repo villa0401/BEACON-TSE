@@ -24,7 +24,7 @@ from utils import safe_replace, TokenCounter, RunLogger
 
 sys.path.append(str(Path(__file__).resolve().parents[1]))
 from testcase_dedup import deduplicate_by_input
-from experiment_config import beacon_test_manifest
+from experiment_config import beacon_test_source
 
 # Rerun mode: when True, only rerun these question_ids and overwrite records.
 RERUN_BY_LIST = False
@@ -135,7 +135,7 @@ async def main():
         candidates_data = json.load(f)
     candidate_records = candidates_data.get("records", [])
     print(f"Loaded {len(candidate_records)} candidate records from {candidates_file}")
-    frozen_testcase_dir = beacon_test_manifest(output_dir, "lcb", config)
+    frozen_testcase_dir = beacon_test_source(output_dir, "lcb", config)
 
     # Build question_id -> candidate record mapping
     candidates_map = {}

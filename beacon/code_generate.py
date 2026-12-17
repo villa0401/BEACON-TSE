@@ -14,7 +14,7 @@ from datasets import load_dataset
 import time
 import config
 from utils import safe_replace, llm_call, TokenCounter, RunLogger
-from experiment_config import candidate_identity, ensure_manifest
+from experiment_config import candidate_identity
 
 nest_asyncio.apply()
 if sys.platform.startswith("win"):
@@ -195,6 +195,7 @@ async def main():
             serializable_snapshot[k] = v
         except (TypeError, ValueError):
             serializable_snapshot[k] = str(v)
+    serializable_snapshot["DATASET"] = "lcb"
     snapshot_path = os.path.join(output_dir, "config_snapshot.json")
     if os.path.exists(snapshot_path):
         with open(snapshot_path, "r", encoding="utf-8") as f:
@@ -218,11 +219,6 @@ async def main():
         with open(snapshot_path, "w", encoding="utf-8") as f:
             json.dump(serializable_snapshot, f, ensure_ascii=False, indent=2)
     print(f"Config snapshot saved to {snapshot_path}")
-    ensure_manifest(os.path.join(output_dir, "candidate_manifest.json"), {
-        "dataset": "lcb", "difficulty": config.TARGET_DIFFICULTY or "all",
-        "models": list(config.GENERATION_MODELS), "dataset_version": "release_v4",
-    })
-
     # Load dataset.
     dataset = load_dataset(
         "livecodebench/code_generation_lite",

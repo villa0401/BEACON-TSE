@@ -1,9 +1,4 @@
-"""One-time, offline conversion of frozen BEACON short evidence to Stage-3 input.
-
-Exact rendered cache rows are matched to the historical short evidence. Original
-testcase indices are retained even when preceding all-error rows were filtered.
-No candidates are executed, no clusters are changed, and no LLM is imported.
-"""
+"""Prepare Stage-3 evidence from the selected Stage-2 tests and clusters."""
 import argparse
 from pathlib import Path
 import sys
@@ -11,7 +6,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
-from experiment_config import candidate_identity, digest, file_digest, read_json, save_json
+from experiment_config import candidate_identity, read_json, save_json
 from beacon.frozen_evidence import ERROR, SCHEMA, output_options, validate_evidence
 
 
@@ -49,11 +44,13 @@ def short_rows(qid, evidence, rows, representatives, candidate_count):
                                                 remaining[len(block):].startswith("\n--- Test Case ")):
                 matches.append((row, block))
         if not matches:
-            raise ValueError(f"{qid}: historical short evidence does not match cache at test {number}")
+            raise ValueError(f"{qid}: selected short evidence does not match cache at test {number}")
         # Identical duplicate archive rows are interchangeable; distinct matches
         # are ambiguous, so never guess which execution evidence was selected.
-        if len({digest([row["input"].strip(), row["outputs"]]) for row, _ in matches}) != 1:
-            raise ValueError(f"{qid}: ambiguous historical short evidence at test {number}")
+        first = matches[0][0]
+        if any(row["input"].strip() != first["input"].strip() or row["outputs"] != first["outputs"]
+               for row, _ in matches):
+            raise ValueError(f"{qid}: ambiguous selected short evidence at test {number}")
         row, block = matches[0]
         used.add(row["testcase_index"])
         recovered.append(row)
@@ -68,26 +65,15 @@ def convert(source, dataset, task_ids=None, seed=42):
     snapshot = read_json(source / "config_snapshot.json")
     models = snapshot.get("DEBATE_MODELS") or snapshot.get("GENERATION_MODELS")
     if not isinstance(models, list) or len(models) != 1:
-        raise ValueError("Expected one historical Judge model")
-    identity = candidate_identity(source / "candidates.json", dataset)
+        raise ValueError("Expected one Judge model")
+    candidate_identity(source / "candidates.json", dataset)
     candidates = indexed(read_json(source / "candidates.json")["records"], "question_id")
     clusters = indexed(read_json(source / "clusters.json")["records"], "question_id")
-    selected_path = source / "selected_codes.json"
-    selections = indexed(read_json(selected_path), "question_id") if selected_path.exists() else {}
     wanted = set(task_ids) if task_ids else set(candidates)
     if not wanted <= set(candidates):
         raise ValueError(f"Unknown task IDs: {sorted(wanted - set(candidates))}")
     if snapshot.get("DEBATE_EVIDENCE_MODE", "mds_only") != "mds_only":
-        raise ValueError("Converter expects historical mds_only short evidence")
-    names = ["candidates.json", "clusters.json", "config_snapshot.json"]
-    if selected_path.exists():
-        names.append("selected_codes.json")
-    if (source / "candidate_manifest.json").exists():
-        names.append("candidate_manifest.json")
-    manifest = {"source_dir": str(source), "dataset": dataset, "configuration": snapshot,
-                "candidate_identity": identity,
-                "files": {name: {"path": str(source / name), "sha256": file_digest(source / name)} for name in names},
-                "evidence_policy": "historical_visible_short", "option_seed": seed}
+        raise ValueError("Converter expects mds_only short evidence")
     records = []
     for qid, candidate in candidates.items():
         if qid not in wanted:
@@ -122,15 +108,12 @@ def convert(source, dataset, task_ids=None, seed=42):
         records.append({"question_id": qid, "problem": candidate["prompt"],
                         "representatives": [{"candidate_id": cid, "code": codes[cid - 1],
                                              "cluster_members": group} for cid, group in zip(ids, groups)],
-                        "excluded_candidates": excluded, "testcases": cases,
-                        "source_manifest": {"cluster_record_digest": digest(cluster),
-                                            "testcase_file": str(path), "testcase_sha256": file_digest(path)},
-                        "legacy_selection": selections.get(qid)})
+                        "excluded_candidates": excluded, "testcases": cases})
     defaults = {"model": models[0], "temperature": snapshot.get("DEBATE_TEMPERATURE", 0.3),
                 "max_tokens": 16384, "timeout": 300}
     if snapshot.get("API_BASE_URL"):
         defaults["api_base_url"] = snapshot["API_BASE_URL"]
-    data = {"schema": SCHEMA, "dataset": dataset, "source_manifest": manifest,
+    data = {"schema": SCHEMA, "dataset": dataset,
             "judge_defaults": defaults, "records": records}
     validate_evidence(data)
     return data
@@ -147,7 +130,7 @@ def main():
     args = parser.parse_args()
     source, target = args.source_dir.resolve(), args.output_file.resolve()
     if target.is_relative_to(source):
-        parser.error("Converted evidence must be outside the historical source directory")
+        parser.error("Converted evidence must be outside the Stage-2 source directory")
     data = convert(source, args.dataset, args.task_id, args.seed)
     if not args.check_only:
         if target.exists() and read_json(target) != data:

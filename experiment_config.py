@@ -1,4 +1,4 @@
-"""Resolve experiment sources and reject incompatible resumable state."""
+"""Shared JSON I/O, experiment settings and frozen-test inputs."""
 
 import hashlib
 import json
@@ -12,10 +12,6 @@ def read_json(path):
 
 def digest(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
-
-
-def file_digest(path):
-    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
 def save_json(path, value):
@@ -48,7 +44,7 @@ def candidate_identity(source, dataset, difficulty=None, models=None):
                            if name.endswith("_" + ds)), None)
     if name.startswith("codecontest_"):
         tagged_dataset = "codecontest"
-    resolved_dataset = metadata.get("dataset") or tagged_dataset
+    resolved_dataset = snapshot.get("DATASET") or metadata.get("dataset") or tagged_dataset
     if resolved_dataset and resolved_dataset != dataset:
         raise ValueError(f"Candidate dataset mismatch: {source}")
     resolved_models = metadata.get("models") or snapshot.get("GENERATION_MODELS")
@@ -67,7 +63,7 @@ def candidate_identity(source, dataset, difficulty=None, models=None):
                           "evalplus": ("humaneval+", "mbpp+")}
     tagged_difficulty = parts[0] if parts[0] in valid_difficulties[dataset] else None
     if not resolved_dataset and not tagged_difficulty and not metadata:
-        raise ValueError(f"Candidate source needs candidate_manifest.json: {source}")
+        raise ValueError(f"Candidate source needs dataset metadata or a recognizable directory name: {source}")
     if not resolved_models and tagged_difficulty and len(parts) == 2:
         resolved_models = parts[1].split("_")
     resolved_difficulty = metadata.get("difficulty") or snapshot.get(
@@ -76,12 +72,12 @@ def candidate_identity(source, dataset, difficulty=None, models=None):
     if difficulty and difficulty != "all" and resolved_difficulty != difficulty:
         raise ValueError(f"Candidate difficulty mismatch: {source}")
     if not resolved_models or (models is not None and set(resolved_models) != set(models)):
-        raise ValueError(f"Candidate model mismatch or missing provenance: {source}")
+        raise ValueError(f"Candidate model mismatch or missing model metadata: {source}")
     if difficulty and difficulty != "all" and any(
             record.get("difficulty", difficulty) != difficulty for record in records):
         raise ValueError(f"Candidate records have a different difficulty: {source}")
     return {"source": str(source), "dataset": dataset, "difficulty": resolved_difficulty,
-            "models": resolved_models, "candidate_pool_digest": digest(records)}
+            "models": resolved_models}
 
 
 def validate_frozen_candidates(source, current, dataset, difficulty, models):
@@ -95,36 +91,30 @@ def validate_frozen_candidates(source, current, dataset, difficulty, models):
     return identity
 
 
-def ensure_manifest(path, current, cache_paths=(), allow_legacy=False):
+def save_run_config(path, settings):
+    """Keep a small settings record; resume only under the same settings."""
     path = Path(path)
-    if path.exists():
-        if read_json(path) != current:
-            raise ValueError(f"Experiment sources/configuration changed; use a new state directory: {path}")
-    else:
-        if any(Path(item).exists() for item in cache_paths):
-            if not allow_legacy and os.getenv("EXPERIMENT_ALLOW_LEGACY_CACHE") != "1":
-                raise ValueError(f"Cache lacks provenance: {path}. Use a new state directory, or explicitly "
-                                 "set EXPERIMENT_ALLOW_LEGACY_CACHE=1 after auditing the legacy sources.")
-            print(f"Adopting explicitly approved legacy cache: {path}")
-        save_json(path, current)
+    if path.exists() and read_json(path) != settings:
+        raise ValueError(f"Run settings changed; use a new output directory: {path}")
+    if not path.exists():
+        save_json(path, settings)
 
 
-def beacon_test_manifest(output_dir, dataset, config):
+def beacon_test_source(output_dir, dataset, config):
     output = Path(output_dir)
     source = output / "candidates.json"
     difficulty = (config.TARGET_DIFFICULTY if dataset == "lcb" else config.CODECONTEST_DIFFICULTY) or "all"
-    current = candidate_identity(source, dataset, difficulty, config.GENERATION_MODELS)
+    candidate_identity(source, dataset, difficulty, config.GENERATION_MODELS)
     mode = os.getenv("BEACON_TESTCASE_MODE", "fresh").lower()
     if mode not in ("fresh", "frozen"):
         raise ValueError("BEACON_TESTCASE_MODE must be fresh or frozen")
     frozen = None
-    current["test_policy"] = mode
     if mode == "frozen":
         value = os.getenv("BEACON_FROZEN_TESTCASE_DIR")
         if not value:
             raise ValueError("Frozen mode requires BEACON_FROZEN_TESTCASE_DIR")
         frozen = Path(value).resolve()
-        current["frozen_candidates"] = validate_frozen_candidates(
+        validate_frozen_candidates(
             frozen.parent / "candidates.json", source, dataset, difficulty, config.GENERATION_MODELS
         )
         files = sorted(frozen.glob("*_testcases.json"))
@@ -136,41 +126,25 @@ def beacon_test_manifest(output_dir, dataset, config):
             safe_id = "".join(c if c.isalnum() else "_" for c in str(record["question_id"]))
             if not (frozen / f"{safe_id}_testcases.json").is_file():
                 raise ValueError(f"Frozen testcase file missing for {record['question_id']}: {frozen}")
-        current["test_source"] = str(frozen)
-        current["test_inputs_digest"] = digest({file.name: [item["input"] for item in read_json(file)]
-                                                for file in files})
-    current["settings"] = {key: getattr(config, key) for key in dir(config)
-                           if key.startswith(("TESTCASE_", "GENERATOR_", "DEDUP_TESTCASE_"))}
-    current["settings"]["GENERATION_TEMPERATURE"] = config.GENERATION_TEMPERATURE
-    manifest_path = output / "stage2_manifest.json"
-    if manifest_path.exists():
-        previous = read_json(manifest_path)
-        # Old completed runs predate the optional zero-test retry setting.
-        # Missing meant zero extra retries; permit exactly that legacy value
-        # without modifying the saved manifest or accepting other differences.
-        previous_settings = previous.get("settings", {})
-        if ("TESTCASE_ZERO_RETRY_MAX" not in previous_settings
-                and current["settings"].get("TESTCASE_ZERO_RETRY_MAX") == 0):
-            current["settings"].pop("TESTCASE_ZERO_RETRY_MAX", None)
-    ensure_manifest(manifest_path, current,
-                    [output / "clusters.json", output / "selected_codes.json"])
+    save_run_config(output / "test_config.json", {
+        "dataset": dataset, "difficulty": difficulty, "test_policy": mode,
+        "frozen_testcase_dir": str(frozen) if frozen else None,
+        "settings": {key: getattr(config, key) for key in dir(config)
+                     if key.startswith(("TESTCASE_", "GENERATOR_", "DEDUP_TESTCASE_"))},
+        "generation_temperature": config.GENERATION_TEMPERATURE,
+    })
     return str(frozen) if frozen else None
 
 
-def baseline_manifest(candidates_file, dataset, difficulty, config, testcases_path, result_paths):
-    current = candidate_identity(candidates_file, dataset, difficulty)
-    current["test_models"] = config.BASELINE_TESTCASE_MODELS
-    current["test_settings"] = {key: getattr(config, key) for key in (
-        "TESTCASE_MAX_TESTS", "TESTCASE_TOTAL_ROUNDS", "CODET_TESTCASE_MAX_TESTS",
-        "CODET_TESTCASE_TOTAL_ROUNDS", "CODET_TESTCASE_MAX_TOKENS", "BASELINE_TESTCASE_TEMPERATURE")}
+def baseline_test_source(candidates_file, dataset, difficulty, config, testcases_path):
+    candidate_identity(candidates_file, dataset, difficulty)
     mode = os.getenv("BASELINE_TESTCASE_MODE", "fresh").lower()
     if mode not in ("fresh", "frozen"):
         raise ValueError("BASELINE_TESTCASE_MODE must be fresh or frozen")
     frozen_file = os.getenv("BASELINE_FROZEN_TESTCASE_FILE") if mode == "frozen" else None
     if mode == "frozen" and not frozen_file:
         raise ValueError("Frozen baseline mode requires BASELINE_FROZEN_TESTCASE_FILE")
-    allow_legacy = False
-    current["test_policy"] = "frozen" if frozen_file else "fresh"
+    current = {"test_policy": mode}
     if frozen_file:
         frozen_file = Path(frozen_file).resolve()
         if frozen_file == Path(testcases_path).resolve():
@@ -178,64 +152,43 @@ def baseline_manifest(candidates_file, dataset, difficulty, config, testcases_pa
         frozen_pool = os.getenv("BASELINE_FROZEN_CANDIDATES_DIR")
         if not frozen_pool:
             raise ValueError("Frozen baseline tests require BASELINE_FROZEN_CANDIDATES_DIR")
-        current["frozen_candidates"] = validate_frozen_candidates(
+        frozen_identity = validate_frozen_candidates(
             Path(frozen_pool) / "candidates.json", candidates_file, dataset, difficulty,
             config.BASELINE_TESTCASE_MODELS)
         if frozen_file.name != Path(testcases_path).name:
             raise ValueError("Frozen baseline testcase filename does not match this experiment")
         current["test_source"] = str(frozen_file)
-        current["test_source_digest"] = file_digest(frozen_file)
-        if frozen_file.with_suffix(".manifest.json").exists():
-            validate_baseline_test_source(frozen_file, current["frozen_candidates"],
-                                          config.BASELINE_TESTCASE_MODELS)
+        validate_baseline_test_source(frozen_file, frozen_identity, config.BASELINE_TESTCASE_MODELS)
         frozen_ids = {str(item["question_id"]) for item in read_json(frozen_file)}
         if any(str(item["question_id"]) not in frozen_ids for item in read_json(candidates_file)["records"]
                if not item.get("candidate_generation_incomplete")):
             raise ValueError("Frozen baseline testcase source is missing candidate tasks")
-        allow_legacy = (Path(testcases_path).exists() and
-                        read_json(testcases_path) == read_json(frozen_file) and
-                        not any(Path(path).exists() for path in result_paths))
-    path = Path(testcases_path).with_suffix(".manifest.json")
-    ensure_manifest(path, current, [testcases_path, *result_paths], allow_legacy)
+    save_run_config(Path(testcases_path).with_suffix(".config.json"), {
+        **current, "dataset": dataset, "difficulty": difficulty,
+        "test_models": config.BASELINE_TESTCASE_MODELS,
+        "settings": {key: getattr(config, key) for key in (
+            "TESTCASE_MAX_TESTS", "TESTCASE_TOTAL_ROUNDS", "CODET_TESTCASE_MAX_TESTS",
+            "CODET_TESTCASE_TOTAL_ROUNDS", "CODET_TESTCASE_MAX_TOKENS", "BASELINE_TESTCASE_TEMPERATURE")},
+    })
     return current
 
 
-def validate_baseline_checkpoint(item, manifest, frozen_records):
-    saved = item.get("provenance")
-    expected = {"experiment_digest": digest(manifest),
-                "tests_digest": digest([item.get("codet_testcases", []), item.get("srank_inputs", [])])}
-    if saved != expected:
-        # A verified frozen K10 record still carries its original experiment digest
-        # until the K50 runner saves it under the new candidate source.
-        approved_legacy = not saved and os.getenv("EXPERIMENT_ALLOW_LEGACY_CACHE") == "1"
-        if not approved_legacy and item != frozen_records.get(str(item["question_id"])):
-            raise ValueError(f"Testcase cache provenance changed: {item['question_id']}")
-    return expected
-
-
 def validate_baseline_test_source(path, identity, models):
-    """Check the CodeT source consumed by B4/S*, including copied same-name files."""
-    path = Path(path)
-    manifest_path = path.with_suffix(".manifest.json")
-    if not manifest_path.exists():
-        if os.getenv("EXPERIMENT_ALLOW_LEGACY_CACHE") != "1":
-            raise ValueError(f"CodeT source lacks provenance: {manifest_path}. Audit the legacy source "
-                             "and explicitly set EXPERIMENT_ALLOW_LEGACY_CACHE=1, or regenerate it.")
-        return
-    source = read_json(manifest_path)
-    if (source.get("dataset") != identity["dataset"] or
-            source.get("difficulty") != identity["difficulty"] or
-            source.get("candidate_pool_digest") != identity["candidate_pool_digest"] or
-            source.get("test_models") != list(models)):
-        raise ValueError(f"CodeT source belongs to another experiment: {path}")
-    for item in read_json(path):
-        provenance = item.get("provenance")
-        if not provenance and os.getenv("EXPERIMENT_ALLOW_LEGACY_CACHE") == "1":
-            continue
-        if provenance != {
-                "experiment_digest": digest(source),
-                "tests_digest": digest([item.get("codet_testcases", []), item.get("srank_inputs", [])])}:
-            raise ValueError(f"CodeT testcase contents/provenance changed: {path}")
+    """Validate the testcase record structure before B4/S* consumes it."""
+    records = read_json(path)
+    if not isinstance(records, list):
+        raise ValueError(f"Expected a list of testcase records: {path}")
+    ids = [str(item["question_id"]) for item in records]
+    if len(ids) != len(set(ids)):
+        raise ValueError(f"Duplicate testcase task IDs: {path}")
+    candidate_ids = {str(item["question_id"]) for item in read_json(identity["source"])["records"]}
+    if ids and not set(ids).intersection(candidate_ids):
+        raise ValueError(f"No matching candidate tasks: {path}")
+    for item in records:
+        if not isinstance(item.get("codet_testcases", []), list):
+            raise ValueError(f"Invalid CodeT testcases: {path}")
+        if item.get("test_model") and item["test_model"] not in models:
+            raise ValueError(f"CodeT model differs: {path}")
 
 
 def candidate_run_log(candidates_dir, dataset):

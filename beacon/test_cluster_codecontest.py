@@ -29,7 +29,7 @@ from tqdm import tqdm
 from pathlib import Path
 
 sys.path.append(str(Path(__file__).resolve().parents[1]))
-from experiment_config import beacon_test_manifest
+from experiment_config import beacon_test_source
 
 from clustering_core import (
     cluster_outputs,
@@ -156,7 +156,7 @@ async def main():
         candidates_data = json.load(f)
     candidate_records = candidates_data.get("records", [])
     print(f"Loaded {len(candidate_records)} candidate records from {candidates_file}")
-    frozen_testcase_dir = beacon_test_manifest(output_dir, "codecontest", config)
+    frozen_testcase_dir = beacon_test_source(output_dir, "codecontest", config)
 
     #  question_id -> candidate record
     candidates_map = {str(r.get("question_id", "")): r for r in candidate_records

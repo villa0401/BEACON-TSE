@@ -8,7 +8,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
-from experiment_config import digest, read_json, save_json
+from experiment_config import read_json, save_json
 from beacon.frozen_evidence import validate_evidence
 
 
@@ -29,7 +29,7 @@ def original(args):
     if args.check_only:
         print(f"ORIGINAL_JUDGE_READY tasks={len(clusters['records'])}; no API calls or file changes")
         return
-    binding = {"source_dir": str(source), "clusters_digest": digest(clusters),
+    binding = {"source_dir": str(source),
                "judge_settings": {k: v for k, v in snapshot.items() if k.startswith("DEBATE_")}}
     path = output / "original_run_config.json"
     if path.exists():
@@ -55,9 +55,6 @@ def original(args):
     config.RUN_OUTPUT_DIR = str(output)
     save_json(path, binding)
     save_json(output / "clusters.json", clusters)
-    stage2 = source / "stage2_manifest.json"
-    if stage2.exists():
-        save_json(output / "stage2_manifest.json", read_json(stage2))
     from debate_select import main as old_judge
     asyncio.run(old_judge())
 

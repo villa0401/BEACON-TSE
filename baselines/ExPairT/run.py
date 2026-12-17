@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
 from baselines.ExPairT.core import Incomplete, PROTOCOL, parse_inputs, select
-from experiment_config import candidate_identity, digest, ensure_manifest, file_digest, read_json, save_json
+from experiment_config import candidate_identity, digest, save_run_config, read_json, save_json
 from model_api import chat_completion_request_kwargs
 
 
@@ -92,13 +92,12 @@ class ChatClient:
         kwargs.pop("timeout")
         if temperature is None:
             kwargs.pop("temperature", None)
-        request_digest = digest(kwargs)
         cache = self.directory / "requests" / (key + ".json")
         if cache.exists():
             entry = read_json(cache)
-            if entry["request_digest"] != request_digest:
-                raise ValueError("Cached request changed; use a new state directory")
             payload = read_json(self.directory / "attempts" / entry["attempt_file"])
+            if payload["request"] != kwargs:
+                raise ValueError("Cached request changed; use a new state directory")
             self.cache_hits += 1
             if entry.get("terminal_reason"):
                 raise Incomplete(entry["terminal_reason"])
@@ -112,7 +111,7 @@ class ChatClient:
         for attempt in range(5):
             started = time.monotonic()
             entry = {"stage": stage, "key": key, "request": kwargs,
-                     "request_digest": request_digest, "started_at": time.time()}
+                     "started_at": time.time()}
             retry = False
             try:
                 with self.limits if self.limits is not None else nullcontext():
@@ -144,7 +143,7 @@ class ChatClient:
             attempt_file = f"{key}_{uuid.uuid4().hex}.json"
             save_json(self.directory / "attempts" / attempt_file, entry)
             if "error" not in entry:
-                save_json(cache, {"request_digest": request_digest, "attempt_file": attempt_file})
+                save_json(cache, {"attempt_file": attempt_file})
                 return entry["content"]
             if not retry or attempt == 4:
                 reason = entry["error"].get("reason", "api_request_failed")
@@ -171,7 +170,7 @@ def run_task(record, fn_name, output, model, base, key, api_timeout, timeout, li
         return read_json(result_path)
     client = ChatClient(directory, model, base, key, fn_name, api_timeout, limits)
     trace = {"question_id": str(record["question_id"]), "function_name": fn_name,
-             "candidate_digest": digest(record["code_list"]), "status": "incomplete"}
+             "status": "incomplete"}
     started = time.monotonic()
     try:
         selected = select(record, fn_name, client.ask,
@@ -216,13 +215,8 @@ def prepare(candidates, dataset, difficulty, model, output, task_ids=None,
               "long_membership_policy": "return_Program_2_without_request",
               "max_tokens": 16384, "execution_timeout": timeout,
               "api_timeout": api_timeout, "max_transport_attempts": 5,
-              "base_url": base_url.rstrip("/"),
-              "implementation": {p.name: file_digest(p) for p in (
-                  Path(__file__), Path(__file__).with_name("core.py"), ROOT / "model_api.py",
-                  ROOT / "baselines" / "S" / "run.py")},
-              "function_map_digest": file_digest(FUNCTION_MAP) if dataset == "lcb" else None}
-    ensure_manifest(Path(output) / "run_config.json", config,
-                    [Path(output) / "tasks", Path(output) / "selected_codes.json"])
+              "base_url": base_url.rstrip("/")}
+    save_run_config(Path(output) / "run_config.json", config)
     return records, names
 
 

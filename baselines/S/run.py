@@ -25,7 +25,7 @@ from urllib.request import Request, urlopen
 sys.path.append(str(Path(__file__).resolve().parents[2]))
 from testcase_dedup import deduplicate_by_input
 from model_api import chat_completion_request_kwargs
-from experiment_config import candidate_identity, file_digest, validate_baseline_test_source
+from experiment_config import candidate_identity, validate_baseline_test_source
 
 
 BEACON_DIR = Path(__file__).resolve().parents[2] / "beacon"
@@ -518,7 +518,6 @@ def main():
     current_config = {
         "source": str(source.resolve()), "dataset": args.dataset,
         "difficulty": identity["difficulty"],
-        "candidate_pool_digest": identity["candidate_pool_digest"],
         "initial_model": args.initial_model, "judge_model": args.judge_model,
         "seed": args.seed, "public_test_execution": False,
         "initial_temperature": defaults["GENERATION_TEMPERATURE"],
@@ -529,10 +528,8 @@ def main():
     }
     if args.initial_inputs_from:
         current_config["initial_inputs_source"] = str(args.initial_inputs_from.resolve())
-        current_config["initial_inputs_digest"] = file_digest(args.initial_inputs_from)
     if args.codet_testcases:
         current_config["codet_testcases_source"] = str(args.codet_testcases.resolve())
-        current_config["codet_testcases_digest"] = file_digest(args.codet_testcases)
     config_path = output / "run_config.json"
     details_path = output / "selection_details.json"
     details = json.loads(details_path.read_text(encoding="utf-8")) if details_path.exists() else []
@@ -542,20 +539,8 @@ def main():
                              if key != "execution_workers"}
         comparable_previous = {key: value for key, value in previous_config.items()
                                if key != "execution_workers"}
-        legacy_config = {key: value for key, value in comparable_config.items()
-                         if key != "max_initial_tests"}
-        legacy_compatible = (comparable_previous == legacy_config and
-                             all(len(item.get("initial_inputs", [])) <= args.max_initial_tests
-                                 for item in details))
-        if os.getenv("EXPERIMENT_ALLOW_LEGACY_CACHE") == "1":
-            provenance_keys = {"difficulty", "candidate_pool_digest", "initial_inputs_digest",
-                               "codet_testcases_digest"}
-            legacy_current = {k: v for k, v in comparable_config.items() if k not in provenance_keys}
-            legacy_compatible = comparable_previous == legacy_current
-        if comparable_previous != comparable_config and not legacy_compatible:
-            parser.error("Output directory already contains results from another configuration")
         if comparable_previous != comparable_config:
-            save_json(config_path, current_config)
+            parser.error("Output directory already contains results from another configuration")
     else:
         if details:
             parser.error("Selection cache lacks run_config.json; use a new output directory")

@@ -8,7 +8,7 @@ import asyncio,json
 from datetime import datetime,timezone
 from pathlib import Path
 
-from experiment_config import digest,read_json,save_json
+from experiment_config import read_json,save_json
 from beacon.frozen_evidence import validate_evidence
 from beacon.judge_itj import (
     ITJ_SYSTEM,RequestCache,parse_test_judgment,parse_code_judgment,
@@ -79,19 +79,15 @@ async def run_input_mode_judge(data,output,cache_dir,input_mode,task_ids=None,ov
     if not settings["model"] or settings["max_tokens"]<=0 or settings["timeout"]<=0:
         raise ValueError("Invalid model or token/timeout settings")
     bind={"schema":"beacon-itj-input-mode-v1","input_mode":input_mode,
-          "evidence_digest":digest(data),"request_settings":settings,
+          "request_settings":settings,
           "prompt_version":PROMPT_VERSIONS[input_mode]}
     cfg=output/"run_config.json"
     logs=output/"judge_logs.json"
     if cfg.exists():
         if read_json(cfg)!=bind:raise ValueError("Experiment config differs; select new output directory")
-    elif any((output/name).exists() for name in ("selected_codes.json","judge_logs.json","frozen_evidence.json")):
+    elif any((output/name).exists() for name in ("selected_codes.json","judge_logs.json")):
         raise ValueError("Results present without immutable run_config")
     else:save_json(cfg,bind)
-    frozen=output/"frozen_evidence.json"
-    if frozen.exists():
-        if read_json(frozen)!=data:raise ValueError("Frozen evidence tampered")
-    else:save_json(frozen,data)
     history=read_json(logs) if logs.exists() else []
     details={row["question_id"]:row for row in history}
     if len(details)!=len(history):raise ValueError("Duplicate task IDs in judge logs")
